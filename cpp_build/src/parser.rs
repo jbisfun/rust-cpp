@@ -110,7 +110,23 @@ fn expand_sub_rust_macro(input: String, mut t: ExpandSubMacroType) -> Result<Str
             ::syn::parse2::<RustInvocation>(input).map_err(|e| LineError(line, e.to_string()))?;
         let fn_name = match t {
             ExpandSubMacroType::Lit => {
-                extra_decl.push_str(&format!("extern \"C\" void {}();\n", rust_invocation.id));
+                // Declare the real arity: every argument (and the return slot) crosses as a
+                // pointer, so `void*` parameters match the Rust definition's ABI. A `()`
+                // prototype only works where the linker ignores signatures; wasm-ld turns
+                // mismatched calls into traps.
+                let mut params = vec!["void*"; rust_invocation.arguments.len()];
+                let ret = if rust_invocation.return_type.is_some() {
+                    params.push("void*");
+                    "void*"
+                } else {
+                    "void"
+                };
+                extra_decl.push_str(&format!(
+                    "extern \"C\" {} {}({});\n",
+                    ret,
+                    rust_invocation.id,
+                    params.join(", ")
+                ));
                 rust_invocation.id.clone().to_string()
             }
             ExpandSubMacroType::Closure(ref mut offset) => {
